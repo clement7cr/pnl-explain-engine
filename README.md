@@ -2,7 +2,7 @@
 
 **Daily PnL explain, operational-break detection and the FRTB P&L attribution test on an equity-derivatives + rates trading book.**
 
-![python](https://img.shields.io/badge/python-3.10%2B-blue) ![tests](https://img.shields.io/badge/tests-32%20passing-brightgreen) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
+[![CI](https://github.com/clement7cr/pnl-explain-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/clement7cr/pnl-explain-engine/actions/workflows/ci.yml) ![python](https://img.shields.io/badge/python-3.10%2B-blue) ![data](https://img.shields.io/badge/market%20data-LSEG-1f6feb) ![license](https://img.shields.io/badge/license-MIT-lightgrey)
 
 Every morning, a PnL / market-risk analyst has to answer one question per desk: *is yesterday's PnL right?*
 They compare the front-office full-revaluation PnL with what the risk sensitivities predict, and investigate the gap (the **unexplained PnL**). Most of the gap is harmless (higher-order effects on volatile days). A small part is operational: a stale price, a bad vol quote, a trade missing from the position feed, a fat-finger quantity.

@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+
+# Licensed market data (e.g. LSEG / Refinitiv exports) must never be committed
+data/raw/
+data/*.csv
+data/*.parquet
+data/*.xlsx
+
+# Run outputs (figures used by the README live in docs/figures and ARE committed)
+outputs/
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/
+*.ipynb_checkpoints

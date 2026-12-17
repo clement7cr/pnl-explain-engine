@@ -449,13 +449,84 @@ Les 8 sous-indices VSTOXX donnent la vol des échéances 1, 2, 3, 6, 9, 12, 18 e
 - **La règle de seuil souffre après un krach :** son seuil est appris sur un historique qui contient mars 2020, il devient trop haut. Elle ne détecte plus que 46 % des incidents dans la fenêtre Covid.
 - **La vega parallèle est pire que rien quand la structure par terme s'inverse** (Covid, 2022) : 116 % et 130 % d'inexpliqué. La vega par maturité règle le problème.
 - **Un résultat négatif :** vanna et volga, approximés avec le mouvement de la vol 1 an, aggravent l'inexpliqué sur 2021-2023 (2,8 % → 5,5 %). Sur données réelles, un proxy à une seule maturité n'est pas robuste.
-- **Les données du fournisseur contiennent des cotations aberrantes.** Le backtest de la VaR (section 13) a révélé des pics d'un jour sur les sous-indices VSTOXX longs alors que les autres maturités ne bougent pas. Exemple : le VSTOXX 24 mois passe de 21,81 à 26,97 puis à 20,64 le 16 janvier 2025. Ce pic fabrique un PnL de +23 M€ puis −26 M€ et reste un an dans l'historique de la VaR. Règle de nettoyage : un mouvement supérieur à 8 fois le mouvement médian des 60 jours précédents, annulé à plus de 70 % le lendemain, alors que les autres maturités bougent de moins de 1 point en médiane, est remplacé par la moyenne des deux cotations voisines. 13 corrections depuis octobre 2019 ; les vrais jours de stress, où toute la courbe bouge, sont conservés. Tous les chiffres sur données réelles utilisent les cotations nettoyées.
+- **Les données du fournisseur contiennent des cotations aberrantes.** Le backtest de la VaR (section 11) a révélé des pics d'un jour sur les sous-indices VSTOXX longs alors que les autres maturités ne bougent pas. Exemple : le VSTOXX 24 mois passe de 21,81 à 26,97 puis à 20,64 le 16 janvier 2025. Ce pic fabrique un PnL de +23 M€ puis −26 M€ et reste un an dans l'historique de la VaR. Règle de nettoyage : un mouvement supérieur à 8 fois le mouvement médian des 60 jours précédents, annulé à plus de 70 % le lendemain, alors que les autres maturités bougent de moins de 1 point en médiane, est remplacé par la moyenne des deux cotations voisines. 13 corrections depuis octobre 2019 ; les vrais jours de stress, où toute la courbe bouge, sont conservés. Tous les chiffres sur données réelles utilisent les cotations nettoyées.
 
 **En entretien :** « J'ai validé la méthode sur simulation, là où je connais la vérité, puis sur trois fenêtres de marché réelles. Le gain tient, et les données réelles ont révélé deux faiblesses du modèle que la simulation masquait. »
 
 ---
 
-## 11. Limites assumées
+## 11. VaR, Expected Shortfall et backtesting
+
+### 11.1 La VaR historique, pas à pas
+
+La VaR du jour $d$ se calcule après la clôture, pour le PnL du jour $d+1$, positions figées. On rejoue chacun des 250 derniers mouvements de marché $s$ sur le marché d'aujourd'hui :
+
+* spot : $S_d \times S_s / S_{s-1}$ (mouvement relatif) ;
+* vol ATM de l'échéance $j$ : $\sigma_{d,j} + (\sigma_{s,j} - \sigma_{s-1,j})$ (mouvement absolu) ;
+* taux zéro du pilier $k$ : $r_{d,k} + (r_{s,k} - r_{s-1,k})$ (mouvement absolu).
+
+On réévalue les 63 trades dans chaque scénario : on obtient 250 PnL possibles. Puis :
+
+$$
+\text{VaR}_{99\%} = -\,q_{1\%}(\text{PnL}), \qquad \text{ES}_{97{,}5\%} = -\,\mathbb E[\text{PnL} \mid \text{PnL} \le q_{2{,}5\%}]
+$$
+
+**Exemple.** Avec 250 scénarios triés du pire au meilleur et numérotés à partir de 0, $q_{1\%}$ est à la position $0{,}01 \times 249 = 2{,}49$ : entre le 3ᵉ et le 4ᵉ pire scénario. S'ils valent −9,0 M€ et −8,2 M€, la VaR vaut environ $9{,}0 - 0{,}49 \times 0{,}8 = 8{,}6$ M€. L'ES à 97,5 % est la moyenne des $250 \times 2{,}5\,\% = 6{,}25$ pires scénarios (les 6 pires, plus un quart du 7ᵉ).
+
+**En clair :** « La VaR est la perte qu'on ne dépasse qu'un jour sur cent si demain ressemble à l'un des 250 derniers jours. L'ES est la perte moyenne les jours où on la dépasse. »
+
+### 11.2 La VaR historique filtrée (Hull et White, 1998)
+
+Défaut de la VaR historique : elle met le même poids sur un jour calme d'il y a 11 mois et sur la crise d'hier. La version filtrée redimensionne chaque mouvement passé par le rapport de volatilités :
+
+$$
+\tilde x_s = x_s \times \frac{\sigma_{d+1}}{\sigma_s}, \qquad \sigma_t^2 = \lambda\,\sigma_{t-1}^2 + (1 - \lambda)\,x_{t-1}^2,\ \lambda = 0{,}94
+$$
+
+**Exemple.** Un jour de mars 2020 où l'Euro Stoxx a perdu 12 %, avec une volatilité EWMA de 4 % par jour ce jour-là. Si la volatilité d'aujourd'hui est de 1 %, ce scénario est rejoué comme une baisse de $12\,\% \times 1/4 = 3\,\%$. À l'inverse, un jour calme rejoué en pleine crise est grossi.
+
+### 11.3 Les backtests
+
+On compte les **exceptions** : les jours où le PnL réalisé est inférieur à −VaR. Sur 250 jours à 99 %, on en attend 2,5.
+
+**Kupiec (proportion d'échecs).** Avec $x$ exceptions sur $T$ jours et $p = 1\,\%$ :
+
+$$
+LR = -2\ln\!\big[(1-p)^{T-x} p^{x}\big] + 2\ln\!\big[(1-\hat\pi)^{T-x}\hat\pi^{x}\big], \quad \hat\pi = x/T, \quad LR \sim \chi^2(1)
+$$
+
+*Exemple :* $T = 250$, $x = 7$ : $LR = 2 \times (34{,}68 - 31{,}93) = 5{,}50 > 3{,}84$, on rejette. Avec $x = 0$, $LR = -2 \times 250 \ln 0{,}99 = 5{,}03$ : on rejette aussi, la VaR est trop prudente.
+
+**Christoffersen (indépendance).** On compte les transitions $n_{ij}$ (pas d'exception → exception, etc.) et on teste si une exception aujourd'hui rend plus probable une exception demain. Des exceptions groupées signalent une VaR qui réagit trop lentement.
+
+**Feux de Bâle.** Vert de 0 à 4 exceptions, orange de 5 à 9, rouge à partir de 10 : ce sont les nombres où la probabilité binomiale d'en observer au plus autant avec un modèle juste atteint 95 % (orange) puis 99,99 % (rouge).
+
+**Test Z2 de l'ES (Acerbi et Székely, 2014).**
+
+$$
+Z_2 = 1 + \frac{1}{T\,\alpha} \sum_t \frac{X_t\, \mathbb 1\{X_t < -\text{VaR}_t\}}{\text{ES}_t}, \qquad \alpha = 2{,}5\,\%
+$$
+
+Si le modèle est juste, les pertes au-delà de la VaR arrivent $T\alpha$ fois et valent en moyenne l'ES : la somme vaut $-T\alpha$, donc $Z_2 \approx 0$. Des pertes plus fréquentes ou plus grosses donnent $Z_2 < 0$. Seuil indicatif des auteurs : −0,70 à 5 %.
+
+### 11.4 Résultats (16 années-book, septembre 2020 à décembre 2026)
+
+| | VaR historique | VaR historique, Taylor | VaR filtrée |
+|---|---|---|---|
+| Exceptions par an (2,5 attendues) | 2,3 | 2,4 | 3,1 |
+| Vert / orange / rouge | 14 / 2 / 0 | 14 / 2 / 0 | 15 / 1 / 0 |
+| Rejets de Kupiec | 3 (avec 0 exception) | 3 | 0 |
+| ES rejetée par Z2 | 3 | 3 | 0 |
+
+* **La VaR historique est en retard deux fois.** Après le Covid, mars 2020 reste un an dans la fenêtre : la VaR est trop haute (0 ou 1 exception). En avril 2025, la fenêtre est calme quand le choc des droits de douane arrive : deux books passent à l'orange et l'ES est rejetée pour trois books.
+* **La VaR filtrée corrige les deux.** Elle est 46 % plus basse après le Covid et 37 % plus haute avant avril 2025.
+* **Le développement de Taylor suffit** pour la VaR de ce book : mêmes exceptions que la réévaluation complète, à une près.
+
+**En entretien :** « J'ai backtesté trois modèles de VaR sur 16 années-book réelles. La VaR historique est trop prudente après une crise et trop lente avant la suivante ; la version filtrée par la volatilité passe tous les tests. Et c'est le backtest qui m'a fait trouver des cotations aberrantes dans les données du fournisseur. »
+
+---
+
+## 12. Limites assumées
 
 | Limite | Pourquoi elle ne biaise pas la comparaison |
 |---|---|
@@ -467,7 +538,7 @@ Les 8 sous-indices VSTOXX donnent la vol des échéances 1, 2, 3, 6, 9, 12, 18 e
 
 ---
 
-## 12. Questions d'entretien probables
+## 13. Questions d'entretien probables
 
 **« Qu'est-ce que le PnL inexpliqué ? »**
 La différence entre le PnL de réévaluation complète et le PnL prédit par les sensibilités. Il vient de deux sources : les termes que le développement de Taylor néglige, ce qui est normal, et les erreurs de données ou de positions, ce qui est un problème.

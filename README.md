@@ -10,6 +10,11 @@ They compare the front-office full-revaluation PnL with what the risk sensitivit
 This repository rebuilds that daily control end to end and asks a measurable question:
 **can a model tell an operational break from a large-but-legitimate market move better than the threshold rules desks use today?**
 
+**On real LSEG data (2019-2026), in one line each:**
+* breaks caught on the day: **97%** for the market-conditioned detector against 77% for the desk's threshold rule, no alarm on 28 stress days;
+* 1-day VaR 99%: filtered historical simulation passes the Basel backtest on **15 of 16 book-years**, with no Kupiec or Expected-Shortfall rejection; plain historical simulation fails both after Covid and in April 2025;
+* FRTB internal-model capital: **0.53 to 1.78 ×** the standardised capital of the same book.
+
 | | |
 |---|---|
 | **Book** | 63 trades: 40 EURO STOXX 50 / CAC 40 options + delta-hedge forwards, 10 government bonds, 11 EUR swaps (DV01-hedged) |
@@ -17,7 +22,7 @@ This repository rebuilds that daily control end to end and asks a measurable que
 | **Risk engine** | bump-and-reprice delta, gamma, bucketed vega, vanna, volga, key-rate DV01, rate convexity, theta |
 | **Incidents** | 40 labelled front-office feed errors of 6 types, each followed by its next-day reversal |
 | **Detectors** | 1 rule-based baseline, 4 generic unsupervised models, 1 market-conditioned model (ours), all walk-forward |
-| **Regulatory** | FRTB P&L attribution test (BCBS MAR32): Spearman + Kolmogorov-Smirnov, green / amber / red zones |
+| **Regulatory** | FRTB P&L attribution test (MAR32), VaR / ES backtesting (Kupiec, Christoffersen, traffic light, Z2), FRTB internal-model capital (MAR33) |
 
 ## Headline results
 
@@ -174,6 +179,53 @@ Ground truth (simulation only): vol_point_spike on CAC vol 1.0y x 95% (bad quote
 
 All the top contributors are CAC options with 1 to 2 years left, i.e. priced off the 1Y row of the CAC surface. That points straight to the corrupted quote.
 
+## 4. Market risk: VaR, Expected Shortfall and their backtests
+
+The same book, the same real market data (cleaned), and the measure every market-risk team runs each night: the **1-day 99% VaR and the 97.5% Expected Shortfall** of the positions, backtested against the next day's PnL with positions frozen (the hypothetical PnL that regulators backtest).
+
+Three models, all on the last 250 business days of moves applied to today's market (`risk/var.py`):
+
+| Model | Scenarios | Revaluation |
+|---|---|---|
+| Historical simulation (HS) | the last 250 daily moves of every factor: spots (relative), ATM vols per expiry and zero rates per pillar (absolute) | full repricing of the 63 trades |
+| HS, Taylor | same scenarios | the risk system's Taylor expansion, i.e. the RTPL formula of the PLA test |
+| Filtered HS (Hull and White, 1998) | each factor's move rescaled by its EWMA volatility today over its volatility on the day of the move (λ = 0.94) | full repricing |
+
+Backtested on **16 book-years**: 4 books × 4 non-overlapping years from September 2020 to December 2026, about 250 days each (`risk/backtesting.py`: Kupiec, Christoffersen, Basel traffic light, FRTB desk-level rule, Acerbi-Székely Z2 test of the ES).
+
+| | HS | HS, Taylor | Filtered HS |
+|---|---|---|---|
+| Exceptions per year at 99% (2.5 expected) | 2.3 | 2.4 | 3.1 |
+| Basel traffic light: green / amber / red | 14 / 2 / 0 | 14 / 2 / 0 | 15 / 1 / 0 |
+| Kupiec rejects (5%) | 3 (all with **0** exceptions) | 3 | 0 |
+| ES rejected by the Z2 test (Z2 < −0.70) | 3 | 3 | 0 |
+| FRTB desk-level backtest passed (per desk) | 100% | 100% | 100% |
+
+![VaR backtest](docs/figures/var_backtest_real.png)
+
+![exceptions](docs/figures/var_exceptions_real.png)
+
+What it shows:
+
+1. **Plain HS is late twice.** After Covid, March 2020 stays in its window for a year: the VaR is too high, with 0 or 1 exception per book (three books rejected by Kupiec for *too few* exceptions). In 2024-2025 the window is calm when the April 2025 tariff shock hits: two books go amber (6 exceptions) and the Z2 test rejects the ES of three books, the tail losses being larger than the ES said.
+2. **Filtering fixes both.** After Covid its VaR is 46% lower on average (EUR 2.9m against 5.3m) with 2.75 exceptions per book; before April 2025 it rises with the volatility and is 37% higher than HS (EUR 4.9m against 3.6m), with 3.5 exceptions against 5.0. No Kupiec or ES rejection; one amber year (5 exceptions, 2020-2021).
+3. **The risk system's Taylor expansion is good enough for VaR on this book**: same exceptions as full repricing within one, the counterpart of the green PLA test.
+4. **The backtest found bad data.** Before cleaning, a one-day spike of the 24-month VSTOXX (16 January 2025) booked +23m then −26m of fake PnL and doubled the HS VaR for a year. Hence the bad-print filter described above.
+
+Limits: the factors are the ones of the explain (index spots, ATM vol per expiry, €STR zero rates); skew moves and dividends are not shocked. HS uses a 250-day window, as Basel requires as a minimum.
+
+## 5. FRTB internal model (IMA) capital
+
+`frtb_ima.py` computes the internal-model capital of the book for modellable risk factors, following MAR33:
+
+1. **ES at 97.5% on 10 days**, from overlapping 10-day moves applied instantly to today's book (full revaluation, no scaling from 1 day);
+2. **liquidity horizons**: EUR rates and large-cap index levels 10 days, their volatilities 20 days, so ES = √(ES(all factors)² + ES(vols only)²);
+3. **stress calibration**: the 12-month window that maximises today's capital, searched from October 2019 (start of the LSEG €STR history; the rule asks for 2007);
+4. **IMCC** = 0.5 × unconstrained ES + 0.5 × sum of the equity and rates ES;
+5. **capital** = max(yesterday's IMCC, m_c × 60-day average), m_c = 1.5 + the backtesting add-on of MAR32.9 (from the VaR exceptions above).
+
+On 4 books × 4 dates, the stressed 10-day ES is 2.5 times the current one in the median, and the stress period is always the Covid crash. Compared with the standardised capital of the same book on the same day (computed in [`risk-copilot`](https://github.com/clement7cr/risk-copilot#frtb-capital-standardised-approach-against-internal-model) with `frtb-sa-engine`), the internal model is **0.96 × SA in the median, from 0.53 to 1.78**: not automatically cheaper. Not covered: default risk charge, non-modellable risk factors, PLA amber surcharge.
+
 ## Quick start
 
 ```bash
@@ -181,7 +233,7 @@ git clone https://github.com/clement7cr/pnl-explain-engine && cd pnl-explain-eng
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 
-pytest -q                                                           # 32 tests, ~1 min
+pytest -q                                                           # 46 tests, ~2 min
 pnl-explain run --seed 42 --out outputs/run --figures docs/figures  # one simulated history, ~30 s
 pnl-explain benchmark --seeds 100-109 --figures docs/figures        # held-out benchmark, ~5 min
 pnl-explain drilldown --seed 42 --day 310                           # trade-level investigation
@@ -189,6 +241,10 @@ pnl-explain drilldown --seed 42 --day 310                           # trade-leve
 # real market data (requires an LSEG Workspace export, see data/README.md)
 pnl-explain run --market-data data/raw/refinitiv_compact.csv --start 2019-10-02
 pnl-explain benchmark --market-data data/raw/refinitiv_compact.csv --windows 2019-10-02,2021-09-14,2023-08-22 --seeds 100-103
+pnl-explain var --market-data data/raw/refinitiv_compact.csv --windows 2019-10-02,2021-09-14,2023-08-22,2024-12-18 \
+    --seeds 100-103 --out outputs/var_real --figures docs/figures        # VaR / ES backtest, ~25 min
+pnl-explain ima --market-data data/raw/refinitiv_compact.csv --windows 2024-12-18 \
+    --var-results outputs/var_real/var_backtest.csv                      # FRTB IMA capital
 ```
 
 `pnl-explain run` writes:
@@ -210,13 +266,16 @@ src/pnl_explain/
 ├── simulation/               simulated market (GARCH, vol dynamics, Nelson-Siegel) or real LSEG data loader
 ├── instruments/              Black-Scholes options, index forwards, bonds, swaps
 ├── portfolio/                trades, book generation with delta and DV01 hedges
-├── risk/                     bump-and-reprice Greeks, PnL explain (5 levels), full-reval HPL
+├── risk/                     bump-and-reprice Greeks, PnL explain (5 levels), full-reval HPL,
+│                             VaR / ES (HS, Taylor HS, filtered HS) and their backtests
 ├── incidents/                labelled front-office feed corruption
 ├── detection/                features, 6 detectors, walk-forward scoring, metrics
 ├── pla/                      FRTB PLA test (MAR32)
 ├── reporting/                daily report, drill-down, figures
+├── frtb_ima.py               FRTB internal-model capital (ES 10 days, liquidity horizons, stress period, IMCC)
+├── var_backtest.py           VaR / ES backtest on real-market windows
 ├── pipeline.py               end-to-end orchestration
-└── cli.py                    `pnl-explain run | benchmark | drilldown`
+└── cli.py                    `pnl-explain run | benchmark | drilldown | var | ima`
 scripts/lseg_codebook_export.py  re-creates the real market data from LSEG Workspace (CodeBook)
 tests/                        pricing identities, explain accuracy, detectors, no look-ahead, PLA zones, data loader
 docs/METHODOLOGY_FR.md        step-by-step derivations (French)
@@ -237,6 +296,7 @@ Honest list of what is simplified, and why it does not bias the comparison:
 ## Roadmap
 
 - [x] LSEG / Refinitiv data loader (index history, €STR OIS curve, VSTOXX term structure), with the simulated mode kept for reproducibility
+- [x] VaR / ES (HS, filtered HS) and their backtests; FRTB IMA capital; bad-print filter for vendor data
 - [ ] Real skew: historical implied-vol surfaces by strike, and bucketed vanna / volga
 - [ ] Trade lifecycle: new trades, expiries, fixings
 - [ ] Multi-curve (€STR discounting, Euribor projection)

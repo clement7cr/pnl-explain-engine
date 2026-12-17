@@ -64,3 +64,20 @@ def test_real_market_path_shapes_and_units(fake_export):
     assert 0.015 < float(s0.curve.zero_rate(10.0)) < 0.03  # percent par rates converted to decimals
     with pytest.raises(ValueError):
         real_market_path(df, "2020-01-01", 400, SimulationConfig())
+
+
+def test_spike_filter_fixes_an_isolated_print_and_keeps_real_stress():
+    import pandas as pd
+
+    from pnl_explain.simulation.real_market import clean_spikes
+
+    idx = pd.bdate_range("2024-01-01", periods=120)
+    rng = np.random.default_rng(0)
+    base = 20 + np.cumsum(rng.normal(0, 0.1, 120))
+    df = pd.DataFrame({".V6I1": base, ".V6I6": base + 1, ".V6I8": base + 2}, index=idx)
+    df.iloc[80, 2] += 6.0  # bad print on the 24-month tenor only
+    df.iloc[100:, :] += 8.0  # a genuine stress jump on every tenor (no reversal)
+    out, fixes = clean_spikes(df)
+    assert len(fixes) == 1 and fixes.iloc[0]["series"] == ".V6I8"
+    assert abs(out.iloc[80, 2] - (df.iloc[79, 2] + df.iloc[81, 2]) / 2) < 1e-12
+    assert np.allclose(out.iloc[100:].to_numpy(), df.iloc[100:].to_numpy())

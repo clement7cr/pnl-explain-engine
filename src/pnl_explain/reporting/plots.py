@@ -250,3 +250,64 @@ def plot_benchmark(bench: pd.DataFrame, path: Path, title: str | None = None) ->
     fig.suptitle(title, x=0.01, ha="left", fontsize=11, color=TEXT)
     fig.tight_layout()
     _save(fig, path)
+
+
+MODEL_LABEL = {"hs_full": "historical simulation", "hs_taylor": "historical simulation, Taylor (RTPL)",
+               "fhs_full": "filtered historical simulation"}
+
+
+def plot_var_backtest(out_dir: Path, fig_dir: Path, window: str | None = None, seed: int | None = None) -> None:
+    """Two figures: the daily PnL against minus the VaR for one book and year, and the exceptions of
+    every book and backtest year against the Basel traffic light."""
+    daily = pd.read_csv(Path(out_dir) / "var_daily.csv", parse_dates=["date", "pnl_date"])
+    summary = pd.read_csv(Path(out_dir) / "var_backtest.csv")
+    windows = list(dict.fromkeys(daily["window"]))
+    window = window or (windows[-2] if len(windows) > 1 else windows[0])
+    seed = seed or int(daily["seed"].min())
+
+    d = daily[(daily.window == window) & (daily.seed == seed) & (daily.desk == "BOOK")]
+    fig, ax = plt.subplots(figsize=(9, 4.2))
+    pnl = d[d.model == "hs_full"].set_index("pnl_date")["pnl_next"] / 1e6
+    ax.bar(pnl.index, pnl.to_numpy(), width=1.0, color=MUTED, label="realised PnL (positions frozen)")
+    for k, model in enumerate(("hs_full", "fhs_full")):
+        v = d[d.model == model].set_index("pnl_date")["var99"] / 1e6
+        ax.plot(v.index, -v.to_numpy(), color=SERIES[k], linewidth=1.8, label=f"minus VaR 99%, {MODEL_LABEL[model]}")
+        hit = pnl < -v
+        ax.scatter(pnl.index[hit], pnl[hit], s=40, color=SERIES[k], zorder=3, edgecolor="white", linewidth=0.8)
+    ax.axhline(0, color=TEXT_2, linewidth=0.8)
+    ax.set_ylabel("EUR millions")
+    first, last = pnl.index[0], pnl.index[-1]
+    ax.set_title(f"Book (seed {seed}): daily PnL and 1-day VaR 99%, {first:%b %Y} to {last:%b %Y}; dots = exceptions")
+    ax.legend(loc="lower left")
+    _save(fig, Path(fig_dir) / "var_backtest_real.png")
+
+    s = summary[summary.desk == "BOOK"].copy()
+    s["year"] = s["first_pnl_date"].str[:7] + " to " + s["last_pnl_date"].str[:7]
+    years = list(dict.fromkeys(s["year"]))
+    models = [m for m in ("hs_full", "hs_taylor", "fhs_full") if m in set(s.model)]
+    fig, ax = plt.subplots(figsize=(9, 0.62 * len(years) * len(models) / 2 + 1.6))
+    ax.axvspan(-0.5, 4.5, color="#00b894", alpha=0.10, lw=0)
+    ax.axvspan(4.5, 9.5, color="#f2a600", alpha=0.14, lw=0)
+    ax.axvspan(9.5, 16, color="#ec4647", alpha=0.10, lw=0)
+    for x, lab in ((2, "green"), (7, "amber"), (12.5, "red")):
+        ax.text(x, -0.9, lab, ha="center", va="center", color=TEXT_2, fontsize=8.5)
+    yticks, ylabels = [], []
+    y = 0.0
+    for yr in years:
+        for k, m in enumerate(models):
+            e = s[(s.year == yr) & (s.model == m)]["exceptions_99"].to_numpy()
+            jitter = np.linspace(-0.12, 0.12, len(e)) if len(e) > 1 else np.zeros(1)
+            ax.scatter(e, y + jitter, s=36, color=SERIES[k], edgecolor="white", linewidth=0.8, zorder=3,
+                       label=MODEL_LABEL[m] if yr == years[0] else None)
+            yticks.append(y)
+            ylabels.append(yr if k == 0 else "")
+            y += 0.55
+        y += 0.5
+    ax.set_yticks(yticks, ylabels)
+    ax.set_ylim(y - 0.4, -1.4)
+    ax.set_xlim(-0.5, 16)
+    ax.set_xlabel("VaR 99% exceptions over the backtest year (one dot per book; 2.5 expected)")
+    ax.set_title("Backtesting of the 1-day VaR 99% on four real-market years: Basel traffic light")
+    ax.grid(axis="y", visible=False)
+    ax.legend(loc="lower right")
+    _save(fig, Path(fig_dir) / "var_exceptions_real.png")

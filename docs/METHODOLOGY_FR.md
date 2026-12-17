@@ -445,10 +445,11 @@ Les 8 sous-indices VSTOXX donnent la vol des échéances 1, 2, 3, 6, 9, 12, 18 e
 
 ### 10.4 Ce que les données réelles ont appris
 
-- **Le classement tient :** 93 % des incidents matériels détectés le jour même contre 73 % pour la règle, et aucune fausse alerte sur les 28 vrais jours de stress.
+- **Le classement tient :** 97 % des incidents matériels détectés le jour même contre 77 % pour la règle, et aucune fausse alerte sur les 28 vrais jours de stress.
 - **La règle de seuil souffre après un krach :** son seuil est appris sur un historique qui contient mars 2020, il devient trop haut. Elle ne détecte plus que 46 % des incidents dans la fenêtre Covid.
-- **La vega parallèle est pire que rien quand la structure par terme s'inverse** (Covid, 2022) : 116 % et 125 % d'inexpliqué. La vega par maturité règle le problème.
-- **Un résultat négatif :** vanna et volga, approximés avec le mouvement de la vol 1 an, aggravent l'inexpliqué sur 2021-2023 (2,6 % → 5,0 %). Sur données réelles, un proxy à une seule maturité n'est pas robuste.
+- **La vega parallèle est pire que rien quand la structure par terme s'inverse** (Covid, 2022) : 116 % et 130 % d'inexpliqué. La vega par maturité règle le problème.
+- **Un résultat négatif :** vanna et volga, approximés avec le mouvement de la vol 1 an, aggravent l'inexpliqué sur 2021-2023 (2,8 % → 5,5 %). Sur données réelles, un proxy à une seule maturité n'est pas robuste.
+- **Les données du fournisseur contiennent des cotations aberrantes.** Le backtest de la VaR (section 13) a révélé des pics d'un jour sur les sous-indices VSTOXX longs alors que les autres maturités ne bougent pas. Exemple : le VSTOXX 24 mois passe de 21,81 à 26,97 puis à 20,64 le 16 janvier 2025. Ce pic fabrique un PnL de +23 M€ puis −26 M€ et reste un an dans l'historique de la VaR. Règle de nettoyage : un mouvement supérieur à 8 fois le mouvement médian des 60 jours précédents, annulé à plus de 70 % le lendemain, alors que les autres maturités bougent de moins de 1 point en médiane, est remplacé par la moyenne des deux cotations voisines. 13 corrections depuis octobre 2019 ; les vrais jours de stress, où toute la courbe bouge, sont conservés. Tous les chiffres sur données réelles utilisent les cotations nettoyées.
 
 **En entretien :** « J'ai validé la méthode sur simulation, là où je connais la vérité, puis sur trois fenêtres de marché réelles. Le gain tient, et les données réelles ont révélé deux faiblesses du modèle que la simulation masquait. »
 

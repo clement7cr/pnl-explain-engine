@@ -69,21 +69,22 @@ Three non-overlapping two-year windows × 4 books = 12 runs, 263 material incide
 
 | Detector | Average precision | Material breaks caught on the day | False alarms on clean days | Alarms on real stress days |
 |---|---|---|---|---|
-| **Market-conditioned (ours)** | **0.99 ± 0.01** | **92.9% ± 8.1** | 0.5% | **0 / 28** |
-| Rule-based threshold (desk practice) | 0.98 ± 0.02 | 72.7% ± 15.3 | 0.4% | 6 / 28 |
-| Gaussian mixture density | 0.86 ± 0.08 | 46.5% ± 21.7 | 0.5% | 12 / 28 |
-| PCA reconstruction error | 0.71 ± 0.19 | 42.2% ± 18.5 | 0.8% | 9 / 28 |
-| Robust Mahalanobis (MCD) | 0.78 ± 0.11 | 29.8% ± 15.2 | 0.7% | 17 / 28 |
-| Isolation Forest | 0.27 ± 0.11 | 0.8% ± 1.9 | 1.1% | 12 / 28 |
+| **Market-conditioned (ours)** | **0.99 ± 0.01** | **97.0% ± 3.7** | 1.0% | **0 / 28** |
+| Rule-based threshold (desk practice) | 0.98 ± 0.02 | 76.7% ± 19.1 | 0.8% | 7 / 28 |
+| Gaussian mixture density | 0.88 ± 0.05 | 53.5% ± 26.7 | 1.0% | 14 / 28 |
+| PCA reconstruction error | 0.77 ± 0.13 | 48.6% ± 15.8 | 1.1% | 13 / 28 |
+| Robust Mahalanobis (MCD) | 0.77 ± 0.13 | 27.8% ± 14.8 | 0.7% | 17 / 28 |
+| Isolation Forest | 0.27 ± 0.11 | 0.8% ± 1.9 | 1.0% | 12 / 28 |
 
 ![real market benchmark](docs/figures/benchmark_real_market.png)
 
 What real data adds:
 
-1. **The ranking found on simulated data holds.** The market-conditioned detector catches 93% of material breaks on the day against 73% for the threshold rule, and it never raised an alarm on any of the 28 real stress days.
+1. **The ranking found on simulated data holds.** The market-conditioned detector catches 97% of material breaks on the day against 77% for the threshold rule, and it never raised an alarm on any of the 28 real stress days.
 2. **Why the rule loses on real data: calibration after a crash.** Its alarm threshold is learned on past unexplained PnL. In the Covid window, that history contains March 2020, so the threshold ends up so high that the rule catches only 46% of material breaks on the day (88% for ours, book seed 100). The rule still *ranks* days well (high average precision); it is its threshold that is wrong for the regime. Conditioning on the day's market moves removes the problem.
-3. **Real vol surfaces punish a parallel vega.** On the equity desk, a parallel vega leaves *more* unexplained PnL than no vega at all in the Covid and 2022 windows (116% and 125% of the PnL volatility), because the volatility term structure inverts and moves non-parallel. Bucketed vega brings it down to 8.7%, 2.6% and 1.4% in the three windows.
-4. **An honest negative result.** Vanna and volga, approximated with the 1Y ATM vol move, help in two windows (8.7% → 6.0%, 1.4% → 1.3%) but hurt in 2021-2023 (2.6% → 5.0%). On real data the single-maturity proxy is not robust; bucketed cross-Greeks are on the roadmap.
+3. **Real vol surfaces punish a parallel vega.** On the equity desk, a parallel vega leaves *more* unexplained PnL than no vega at all in the Covid and 2022 windows (116% and 130% of the PnL volatility), because the volatility term structure inverts and moves non-parallel. Bucketed vega brings it down to 8.7%, 2.8% and 1.7% in the three windows.
+4. **An honest negative result.** Vanna and volga, approximated with the 1Y ATM vol move, help in two windows (8.7% → 6.0%, 1.7% → 1.2%) but hurt in 2021-2023 (2.8% → 5.5%). On real data the single-maturity proxy is not robust; bucketed cross-Greeks are on the roadmap.
+5. **The vendor data has bad prints.** The VaR backtest below exposed one-day spikes in the long VSTOXX sub-indices while every other tenor is flat (the 24-month one goes 21.81 → 26.97 → 20.64 on 16 January 2025). A filter replaces such isolated spikes by the average of the neighbouring quotes (13 corrections since October 2019, listed by `clean_spikes`); every real-data number in this README uses the cleaned quotes.
 
 ![real unexplained](docs/figures/real_unexplained_timeline.png)
 

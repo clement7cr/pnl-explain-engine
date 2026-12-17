@@ -3,6 +3,8 @@
     pnl-explain run        --seed 42 --out outputs/run --figures docs/figures
     pnl-explain benchmark  --seeds 100-109 --out outputs/benchmark --figures docs/figures
     pnl-explain drilldown  --seed 42 --day 206
+    pnl-explain var        --market-data data/raw/refinitiv_compact.csv --windows 2019-10-02,... --seeds 100-103
+    pnl-explain ima        --market-data data/raw/refinitiv_compact.csv --windows 2024-12-18 --var-results ...
 """
 
 from __future__ import annotations
@@ -109,6 +111,25 @@ def cmd_drilldown(args: argparse.Namespace) -> None:
         print("\nGround truth (simulation only):", "; ".join(f"{i.type} on {i.target} ({i.detail})" for i in inc))
 
 
+def cmd_var(args: argparse.Namespace) -> None:
+    from . import var_backtest
+
+    windows = [w.strip() for w in args.windows.split(",")]
+    summary = var_backtest.run(args.market_data, windows, _parse_seeds(args.seeds), args.out)
+    book = summary[summary.desk == "BOOK"]
+    print(book.groupby("model")[["exceptions_99", "exceptions_975", "kupiec_p", "es_z2"]].mean().round(3).to_string())
+    if args.figures:
+        plots.plot_var_backtest(Path(args.out), Path(args.figures))
+
+
+def cmd_ima(args: argparse.Namespace) -> None:
+    from . import frtb_ima
+
+    windows = [w.strip() for w in args.windows.split(",")]
+    tab = frtb_ima.run_report(args.market_data, windows, _parse_seeds(args.seeds), args.var_results, args.out)
+    print(tab.drop(columns=["stress_window"]).round(0).to_string(index=False))
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="pnl-explain", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -136,6 +157,22 @@ def main(argv: list[str] | None = None) -> None:
     p_d.add_argument("--market-data", default=None)
     p_d.add_argument("--start", default=None)
     p_d.set_defaults(func=cmd_drilldown)
+
+    p_v = sub.add_parser("var", help="VaR / ES of the book and their backtests on real-market windows")
+    p_v.add_argument("--market-data", required=True, help="LSEG compact CSV")
+    p_v.add_argument("--windows", required=True, help="comma-separated start dates of 500-day windows")
+    p_v.add_argument("--seeds", default="100-103")
+    p_v.add_argument("--out", default="outputs/var")
+    p_v.add_argument("--figures", default=None)
+    p_v.set_defaults(func=cmd_var)
+
+    p_i = sub.add_parser("ima", help="FRTB IMA capital of the book on the last day of real-market windows")
+    p_i.add_argument("--market-data", required=True)
+    p_i.add_argument("--windows", required=True)
+    p_i.add_argument("--seeds", default="100-103")
+    p_i.add_argument("--var-results", default=None, help="var_backtest.csv of `pnl-explain var` (backtesting add-on)")
+    p_i.add_argument("--out", default="outputs/ima")
+    p_i.set_defaults(func=cmd_ima)
 
     args = parser.parse_args(argv)
     np.seterr(all="ignore")

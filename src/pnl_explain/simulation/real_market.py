@@ -44,10 +44,55 @@ VSTOXX_SUB = {".V6I1": 1 / 12, ".V6I2": 2 / 12, ".V6I3": 3 / 12, ".V6I4": 6 / 12
 STRESS_RETURN = 0.04
 
 
-def load_lseg_compact(path: str | Path) -> pd.DataFrame:
+# One-day spikes in a single tenor while the rest of the curve is quiet are treated as bad prints.
+SPIKE_MULTIPLE = 8.0  # move larger than 8 x the median absolute daily move of the previous 60 days
+SPIKE_REVERSAL = 0.7  # and at least 70% of it undone the next day
+QUIET_VOL_PT = 1.0  # median move of the other tenors below 1 vol point that day
+
+
+def clean_spikes(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Replace isolated one-day spikes of the VSTOXX sub-indices by the average of the neighbouring
+    quotes; return the cleaned frame and the list of corrections.
+
+    The long VSTOXX sub-indices (18 and 24 months) are thinly traded and their closes sometimes jump
+    for one day while every other tenor is flat (e.g. .V6I8 21.81 -> 26.97 -> 20.64 on
+    16 January 2025). Left in, such a print books a fake PnL of tens of millions and enters the VaR
+    history for a year. This is a historical-data correction (it looks at the next day's quote), as
+    an IPV or data-quality team would make after the fact; genuine stress days, when the other
+    tenors move too, are kept. The €STR quotes are left as they are: their one-day wiggles are of a
+    few basis points and some coincide with real money-market moves (March 2020).
+    """
+    out = df.copy()
+    fixes = []
+    cols = [c for c in out.columns if c.startswith(".V6I")]
+    if cols:
+        for c in cols:
+            x = out[c].to_numpy(dtype=float).copy()
+            others = out[[o for o in cols if o != c]].diff().abs().median(axis=1).to_numpy()
+            for t in range(61, len(x) - 1):
+                if not np.isfinite(x[t - 1:t + 2]).all():
+                    continue
+                d0, d1 = x[t] - x[t - 1], x[t + 1] - x[t]
+                past = np.abs(np.diff(x[t - 61:t]))
+                past = past[np.isfinite(past)]
+                if past.size < 20:
+                    continue
+                ref = float(np.median(past))
+                if (abs(d0) > SPIKE_MULTIPLE * max(ref, 1e-9) and np.sign(d1) == -np.sign(d0)
+                        and abs(d1) > SPIKE_REVERSAL * abs(d0) and others[t] < QUIET_VOL_PT):
+                    new = 0.5 * (x[t - 1] + x[t + 1])
+                    fixes.append({"date": out.index[t].date(), "series": c, "before": x[t - 1], "quote": x[t],
+                                  "after": x[t + 1], "replaced_by": new})
+                    x[t] = new
+            out[c] = x
+    return out, pd.DataFrame(fixes)
+
+
+def load_lseg_compact(path: str | Path, clean: bool = True) -> pd.DataFrame:
     df = pd.read_csv(path, index_col=0, parse_dates=True).sort_index()
     df = df[df[".STOXX50E"].notna()]  # trading days of the index only
-    return df.ffill()
+    df = df.ffill()
+    return clean_spikes(df)[0] if clean else df
 
 
 def bootstrap_ois_zero(par: dict[float, float]) -> tuple[np.ndarray, np.ndarray]:

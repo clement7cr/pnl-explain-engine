@@ -29,13 +29,15 @@ def _parse_seeds(text: str) -> list[int]:
     return [int(s) for s in text.split(",")]
 
 
-def _config(seed: int, market_data: str | None, start: str | None) -> RunConfig:
-    return replace(RunConfig(), seed=seed, market_data=market_data, market_start=start)
+def _config(seed: int, market_data: str | None, start: str | None, surfaces: str | None = None) -> RunConfig:
+    """With real surfaces, the official explain uses the vol move at each option's strike (L6)."""
+    level = "L6_strike" if surfaces else "L5_cross"
+    return replace(RunConfig(), seed=seed, market_data=market_data, market_start=start, market_surfaces=surfaces, explain_level=level)
 
 
 def cmd_run(args: argparse.Namespace) -> None:
     t0 = time.time()
-    res = run_pipeline(_config(args.seed, args.market_data, args.start), verbose=True)
+    res = run_pipeline(_config(args.seed, args.market_data, args.start, args.surfaces), verbose=True)
     out = Path(args.out)
     write_outputs(res, out)
     if args.figures:
@@ -56,7 +58,8 @@ def cmd_run(args: argparse.Namespace) -> None:
             MATERIALITY_EUR,
             fig_dir / "unexplained_timeline.png",
         )
-        plots.plot_pla(res.hpl_clean, res.hpl_prod, res.rtpl, res.pla, res.config.pla_window, fig_dir / "pla_scatter.png")
+        plots.plot_pla(res.hpl_clean, res.hpl_prod, res.rtpl, res.pla, res.config.pla_window, fig_dir / "pla_scatter.png",
+                       res.config.explain_level)
         plots.plot_pr_curves(res.ratios, res.eval_labels, res.eval_mask, fig_dir / "pr_curves.png")
     pd.set_option("display.width", 200)
     cols = ["average_precision", "precision", "recall", "incident_day_detection", "false_alarm_rate_clean_days", "alarms_on_market_events"]
@@ -66,20 +69,23 @@ def cmd_run(args: argparse.Namespace) -> None:
 
 
 def cmd_benchmark(args: argparse.Namespace) -> None:
-    rows = []
+    rows, level_rows = [], []
     windows = args.windows.split(",") if args.windows else [None]
     for start in windows:
         for seed in _parse_seeds(args.seeds):
             t0 = time.time()
-            res = run_pipeline(_config(seed, args.market_data, start))
+            res = run_pipeline(_config(seed, args.market_data, start, args.surfaces))
             for name, m in res.metrics.iterrows():
                 rows.append({"window": start or "simulated", "seed": seed, "detector": name, **m.to_dict()})
+            level_rows.append(res.explain_levels.assign(window=start or "simulated", seed=seed))
             ours = res.metrics.loc[OURS]
             label = f"window {start} " if start else ""
             print(f"{label}seed {seed}: AP ours={ours.average_precision:.3f}  ({time.time() - t0:.0f}s)", flush=True)
     bench = pd.DataFrame(rows)
+    levels = pd.concat(level_rows)
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    levels.to_csv(out / "explain_levels_by_seed.csv", index=False, float_format="%.5f")
     bench.to_csv(out / "benchmark_by_seed.csv", index=False, float_format="%.4f")
     cols = ["average_precision", "precision", "recall", "incident_day_detection", "false_alarm_rate_clean_days", "alarms_on_market_events"]
     summary = bench.groupby("detector")[cols].agg(["mean", "std"])
@@ -100,7 +106,7 @@ def cmd_benchmark(args: argparse.Namespace) -> None:
 
 
 def cmd_drilldown(args: argparse.Namespace) -> None:
-    res = run_pipeline(_config(args.seed, args.market_data, args.start))
+    res = run_pipeline(_config(args.seed, args.market_data, args.start, args.surfaces))
     day = args.day
     print(f"{res.dates[day]:%Y-%m-%d}  unexplained by desk:")
     print(res.unexplained_prod.iloc[day].round(0).to_string())
@@ -173,6 +179,9 @@ def main(argv: list[str] | None = None) -> None:
     p_i.add_argument("--var-results", default=None, help="var_backtest.csv of `pnl-explain var` (backtesting add-on)")
     p_i.add_argument("--out", default="outputs/ima")
     p_i.set_defaults(func=cmd_ima)
+
+    for p in (p_run, p_b, p_d):
+        p.add_argument("--surfaces", default=None, help="LSEG implied-vol surfaces by strike (with --market-data)")
 
     args = parser.parse_args(argv)
     np.seterr(all="ignore")

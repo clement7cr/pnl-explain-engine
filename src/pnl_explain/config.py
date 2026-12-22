@@ -103,3 +103,8 @@ class RunConfig:
     # the book and the incidents are still generated from the seed.
     market_data: str | None = None
     market_start: str | None = None
+    # LSEG implied-vol surfaces by strike (kind, name, date, x = expiry, y = spot moneyness, v = vol in %).
+    # When set, they replace the VSTOXX-based ATM level and the constant parametric skew.
+    market_surfaces: str | None = None
+    # Explain level used as the official risk-based PnL
+    explain_level: str = "L5_cross"

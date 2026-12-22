@@ -9,14 +9,25 @@ For trade i between day d-1 and day d (sensitivities taken at d-1, quantity q_i)
 
     unexplained_i = full-revaluation PnL_i - explained_i
 
-Five explain "levels" are computed from the same sensitivities to show how each risk
+Six explain "levels" are computed from the same sensitivities to show how each risk
 factor reduces the unexplained PnL:
 
     L1_delta          theta + delta + parallel DV01
     L2_gamma          + equity gamma + rates convexity
     L3_parallel_vega  + parallel vega (1Y ATM move applied to total vega)
     L4_bucketed       bucketed vega + key-rate DV01 instead of the parallel versions
-    L5_cross          + vanna * dS * dsigma + 1/2 volga * dsigma^2   (production explain)
+    L5_cross          + vanna * dS * dsigma + 1/2 volga * dsigma^2, dsigma = 1Y ATM move for every option
+    L6_strike         vega, vanna and volga with the vol move at EACH option's own expiry and strike
+
+Why L6. The Black-Scholes value of an option depends on ONE vol, the one read at its own (expiry, strike). Write its
+move between two days as (move of the reading point on yesterday's surface) + (move of the surface at today's point):
+
+    sigma_d(T_d, K/S_d) - sigma_{d-1}(T_{d-1}, K/S_{d-1})
+        = [sigma_{d-1}(T_d, K/S_d) - sigma_{d-1}(T_{d-1}, K/S_{d-1})]   already in delta, gamma and theta (bump-and-reprice)
+        + [sigma_d(T_d, K/S_d) - sigma_{d-1}(T_d, K/S_d)]               = dsigma_i, used here
+
+so vega_i * dsigma_i + vanna_i * dS * dsigma_i + 1/2 volga_i * dsigma_i^2 is the exact second-order expansion, whatever
+the shape of the move: level, term structure, skew or smile. It needs no extra revaluation.
 """
 
 from __future__ import annotations
@@ -27,11 +38,13 @@ import numpy as np
 
 from ..config import VOL_EXPIRIES
 from ..market import MarketState
+from ..portfolio import Book
 from .sensitivities import RiskCube
 
-EXPLAIN_LEVELS = ("L1_delta", "L2_gamma", "L3_parallel_vega", "L4_bucketed", "L5_cross")
+EXPLAIN_LEVELS = ("L1_delta", "L2_gamma", "L3_parallel_vega", "L4_bucketed", "L5_cross", "L6_strike")
 BUCKETED_COMPONENTS = ("theta", "delta", "gamma", "vega", "rates_delta", "rates_convexity")
 FULL_COMPONENTS = (*BUCKETED_COMPONENTS, "vanna", "volga")
+STRIKE_COMPONENTS = ("theta", "delta", "gamma", "rates_delta", "rates_convexity", "vega_strike", "vanna_strike", "volga_strike")
 
 
 @dataclass
@@ -46,6 +59,7 @@ class Explain:
     """Explained PnL in EUR, per component, shape (D, N) each (row 0 = 0)."""
 
     components: dict[str, np.ndarray]
+    production: str = "L5_cross"  # level used by the risk system for the official explain
 
     def level(self, name: str) -> np.ndarray:
         c = self.components
@@ -61,12 +75,18 @@ class Explain:
             return sum(c[k] for k in BUCKETED_COMPONENTS)  # type: ignore[return-value]
         if name == "L5_cross":
             return sum(c[k] for k in FULL_COMPONENTS)  # type: ignore[return-value]
+        if name == "L6_strike":
+            return sum(c[k] for k in STRIKE_COMPONENTS)  # type: ignore[return-value]
         raise ValueError(f"unknown explain level {name!r}")
 
     @property
     def total(self) -> np.ndarray:
-        """Production explain (RTPL): the most complete level."""
-        return self.level("L5_cross")
+        """Production explain (RTPL)."""
+        return self.level(self.production)
+
+    @property
+    def production_components(self) -> tuple[str, ...]:
+        return STRIKE_COMPONENTS if self.production == "L6_strike" else FULL_COMPONENTS
 
 
 def market_moves(states: list[MarketState]) -> MarketMoves:
@@ -87,8 +107,29 @@ def market_moves(states: list[MarketState]) -> MarketMoves:
     )
 
 
-def explain_pnl(cube: RiskCube, moves: MarketMoves, quantities: np.ndarray) -> Explain:
-    """Risk-based explain with the *risk system* positions ``quantities`` (shape (N,))."""
+def strike_vol_moves(book: Book, states: list[MarketState]) -> np.ndarray:
+    """dsigma_i: move of the surface at each option's own point, read at today's expiry and moneyness, shape (D, N)."""
+    out = np.zeros((len(states), len(book)))
+    for i, trade in enumerate(book.trades):
+        inst = trade.instrument
+        if not hasattr(inst, "is_call"):
+            continue
+        for d in range(1, len(states)):
+            t = inst.maturity - states[d].time
+            if t <= 0:
+                continue
+            m = inst.strike / states[d].spots[inst.underlying]
+            out[d, i] = (states[d].surfaces[inst.underlying].vol(t, m)
+                         - states[d - 1].surfaces[inst.underlying].vol(t, m))
+    return out
+
+
+def explain_pnl(cube: RiskCube, moves: MarketMoves, quantities: np.ndarray, strike_vol: np.ndarray | None = None,
+                production: str = "L5_cross") -> Explain:
+    """Risk-based explain with the *risk system* positions ``quantities`` (shape (N,)).
+
+    ``strike_vol`` (from :func:`strike_vol_moves`) enables the L6 level.
+    """
     n_days, n_trades = cube.price.shape
     j_1y = list(VOL_EXPIRIES).index(1.0)
     q = np.asarray(quantities, dtype=float)[None, :]
@@ -125,4 +166,10 @@ def explain_pnl(cube: RiskCube, moves: MarketMoves, quantities: np.ndarray) -> E
         "vanna": vanna * d_s * d_atm[:, :, j_1y],
         "volga": 0.5 * volga * d_atm[:, :, j_1y] ** 2,
     }
-    return Explain({k: v * q for k, v in comps.items()})
+    if strike_vol is not None:
+        comps["vega_strike"] = vega.sum(axis=2) * strike_vol
+        comps["vanna_strike"] = vanna * d_s * strike_vol
+        comps["volga_strike"] = 0.5 * volga * strike_vol**2
+    elif production == "L6_strike":
+        raise ValueError("the L6_strike explain needs strike_vol")
+    return Explain({k: v * q for k, v in comps.items()}, production)

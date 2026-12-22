@@ -64,4 +64,4 @@ def test_reversal_follows_incident(small_run):
 def test_outputs_have_expected_shape(small_run):
     assert set(small_run.metrics.index) == {RuleBased.name, MarketConditioned.name}
     assert small_run.pla["zone"].isin(["green", "amber", "red"]).all()
-    assert len(small_run.explain_levels) == 5 * 2
+    assert len(small_run.explain_levels) == 6 * 2

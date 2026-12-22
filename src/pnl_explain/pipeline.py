@@ -30,7 +30,6 @@ from .pla import pla_test
 from .portfolio import Book, generate_book
 from .risk import (
     EXPLAIN_LEVELS,
-    FULL_COMPONENTS,
     Explain,
     RiskCube,
     cash_matrix,
@@ -39,9 +38,10 @@ from .risk import (
     hypothetical_pnl,
     market_moves,
     price_matrix,
+    strike_vol_moves,
 )
 from .simulation import SimulatedMarket, simulate_market
-from .simulation.real_market import load_lseg_compact, real_market_path
+from .simulation.real_market import load_lseg_compact, load_lseg_surfaces, real_market_path
 
 MATERIALITY_EUR = 100_000.0
 
@@ -49,6 +49,11 @@ MATERIALITY_EUR = 100_000.0
 @cache
 def _load_market_file(path: str) -> pd.DataFrame:
     return load_lseg_compact(path)
+
+
+@cache
+def _load_surface_file(path: str) -> dict:
+    return load_lseg_surfaces(path)
 
 
 @dataclass
@@ -96,7 +101,8 @@ def run_pipeline(cfg: RunConfig | None = None, detectors=ALL_DETECTORS, verbose:
     if cfg.market_data:
         log(f"[1/6] loading real market data from {cfg.market_data} and generating the book")
         market = real_market_path(_load_market_file(cfg.market_data), cfg.market_start or "2019-10-02",
-                                  cfg.simulation.n_days, cfg.simulation)
+                                  cfg.simulation.n_days, cfg.simulation,
+                                  _load_surface_file(cfg.market_surfaces) if cfg.market_surfaces else None)
     else:
         log("[1/6] simulating market data and generating the book")
         market = simulate_market(cfg.simulation, rng)
@@ -110,7 +116,7 @@ def run_pipeline(cfg: RunConfig | None = None, detectors=ALL_DETECTORS, verbose:
     cube = compute_risk(book, market.states)
     cash = cash_matrix(book, market.states)
     moves = market_moves(market.states)
-    explain = explain_pnl(cube, moves, q)
+    explain = explain_pnl(cube, moves, q, strike_vol_moves(book, market.states), cfg.explain_level)
     hpl_clean_trade = hypothetical_pnl(cube.price, cash, q)
 
     # 3. front office: corrupted feed and official PnL -----------------------------------
@@ -128,9 +134,9 @@ def run_pipeline(cfg: RunConfig | None = None, detectors=ALL_DETECTORS, verbose:
     rtpl = _by_desk(explain.total, desks, dates)
     unexplained = hpl_prod - rtpl
     comps = {
-        (d, c): explain.components[c][:, desks == d].sum(axis=1)
+        (d, c.removesuffix("_strike")): explain.components[c][:, desks == d].sum(axis=1)
         for d in sorted(set(desks))
-        for c in FULL_COMPONENTS
+        for c in explain.production_components
     }
     explain_components = pd.DataFrame(comps, index=dates)
     per_trade_unexplained = pd.DataFrame(unexplained_trade, index=dates, columns=book.trade_ids)

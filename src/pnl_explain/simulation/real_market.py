@@ -17,6 +17,8 @@ What is real and what is modelled
   60-day realised-vol ratio CAC / SX5E (clipped to [0.85, 1.15]).
 * **Skew / smile**: not observable from these series, kept at the constant parametric
   values of the simulation. Skew *moves* are therefore absent from the real-data runs.
+* **With** ``--surfaces`` (LSEG implied-vol surfaces by strike): both indices use their own surface, with the
+  real level, term structure, skew and smile of each day. Nothing about volatility is modelled any more.
 * **Stress days**: the days with the largest absolute EURO STOXX 50 returns (|r| >= 4%).
 """
 
@@ -130,8 +132,59 @@ def _atm_term(vstoxx_row: pd.Series) -> np.ndarray:
     return np.interp(np.array(VOL_EXPIRIES), mats[ok], vols[ok])  # flat beyond 2y
 
 
-def real_market_path(df: pd.DataFrame, start: str, n_days: int, cfg: SimulationConfig) -> SimulatedMarket:
+SURFACE_RICS = {"SX5E": ".STOXX50E", "CAC": ".FCHI"}
+
+
+def surface_grid(t: np.ndarray, m: np.ndarray, vol: np.ndarray) -> np.ndarray:
+    """Quotes of one day -> model grid: linear in log-moneyness per listed expiry, then linear in total variance
+    between expiries at fixed moneyness. Flat vol before the first and after the last expiry."""
+    grid_t, grid_k = np.array(VOL_EXPIRIES), np.log(np.array(VOL_MONEYNESS))
+    exps = np.unique(t)
+    rows = []
+    for x in exps:
+        i = np.flatnonzero(t == x)
+        i = i[np.argsort(m[i])]
+        rows.append(np.interp(grid_k, np.log(m[i]), vol[i]))
+    w = np.array(rows) ** 2 * exps[:, None]
+    out = np.empty((grid_t.size, grid_k.size))
+    for k in range(grid_k.size):
+        v = np.sqrt(np.interp(grid_t, exps, w[:, k]) / grid_t)
+        v = np.where(grid_t < exps[0], rows[0][k], v)
+        out[:, k] = np.where(grid_t > exps[-1], rows[-1][k], v)
+    return out
+
+
+def load_lseg_surfaces(path: str | Path) -> dict[str, dict[pd.Timestamp, np.ndarray]]:
+    """{index: {date: vols on the model grid}} from the LSEG surface export (licensed: keep it in data/raw)."""
+    p = pd.read_csv(path, dtype={"x": str, "y": str}, low_memory=False)
+    out: dict[str, dict[pd.Timestamp, np.ndarray]] = {}
+    for name, ric in SURFACE_RICS.items():
+        q = p[(p.kind == "S") & (p.name == ric)]
+        t = (pd.to_datetime(q.x) - pd.to_datetime(q.date)).dt.days.to_numpy() / 365.0
+        q = pd.DataFrame({"date": q.date.to_numpy(), "t": t, "m": q.y.astype(float).to_numpy(), "v": q.v.astype(float).to_numpy() / 100})
+        q = q[(q.t > 0.03) & (q.v > 0.02)]
+        out[name] = {pd.Timestamp(d): surface_grid(g.t.to_numpy(), g.m.to_numpy(), g.v.to_numpy())
+                     for d, g in q.groupby("date") if g.t.nunique() >= 4}
+    return out
+
+
+def usable_surface_days(df: pd.DataFrame, surfaces: dict[str, dict[pd.Timestamp, np.ndarray]]) -> list[pd.Timestamp]:
+    """Days with both surfaces and a 3-month ATM vol consistent with VSTOXX (a corrupted surface is off by 30% or more)."""
+    j, k = VOL_EXPIRIES.index(0.25), VOL_MONEYNESS.index(1.0)
+    keep = []
+    for d in df.index:
+        if all(d in s for s in surfaces.values()):
+            ratios = [100 * s[d][j, k] / df.at[d, ".V6I3"] for s in surfaces.values()]
+            if all(0.5 < r < 1.15 for r in ratios):
+                keep.append(d)
+    return keep
+
+
+def real_market_path(df: pd.DataFrame, start: str, n_days: int, cfg: SimulationConfig,
+                     surface_data: dict[str, dict[pd.Timestamp, np.ndarray]] | None = None) -> SimulatedMarket:
     """``n_days`` consecutive trading days starting at ``start`` (first date >= start)."""
+    if surface_data is not None:
+        df = df.loc[usable_surface_days(df, surface_data)]
     df = df.loc[pd.Timestamp(start):].iloc[:n_days]
     if len(df) < n_days:
         raise ValueError(f"only {len(df)} days available after {start}, {n_days} requested")
@@ -147,12 +200,15 @@ def real_market_path(df: pd.DataFrame, start: str, n_days: int, cfg: SimulationC
     expiries, moneyness = np.array(VOL_EXPIRIES), np.array(VOL_MONEYNESS)
     eq = {e.name: e for e in cfg.equities}
     states, rows = [], []
-    for day, (_date, row) in enumerate(df.iterrows()):
+    for day, (date, row) in enumerate(df.iterrows()):
         t_z, z = bootstrap_ois_zero({t: row[c] for t, c in ois_cols.items()})
         zero = np.interp(pillars, t_z, z)
         atm_sx = _atm_term(row)
         atm = {"SX5E": atm_sx, "CAC": atm_sx * ratio.iloc[day]}
-        surfaces = {
+        if surface_data is not None:
+            grids = {n: surface_data[n][date] for n in ("SX5E", "CAC")}
+            atm = {n: g[:, VOL_MONEYNESS.index(1.0)] for n, g in grids.items()}
+        surfaces = {n: VolSurface(expiries, moneyness, g) for n, g in grids.items()} if surface_data is not None else {
             name: VolSurface(expiries, moneyness, parametric_grid(expiries, moneyness, atm[name], eq[name].skew, eq[name].smile))
             for name in ("SX5E", "CAC")
         }

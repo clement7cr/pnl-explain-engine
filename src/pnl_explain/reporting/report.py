@@ -65,7 +65,7 @@ def top_unexplained_trades(res: PipelineResult, day: int, n: int = 5) -> pd.Data
 
 def run_summary(res: PipelineResult) -> dict:
     lv = res.explain_levels
-    pla = res.pla[res.pla.level == "L5_cross"]
+    pla = res.pla[res.pla.level == res.config.explain_level]
     return {
         "seed": res.config.seed,
         "n_days": len(res.dates),

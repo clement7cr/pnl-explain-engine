@@ -167,7 +167,8 @@ def plot_unexplained_timeline(
     _save(fig, path)
 
 
-def plot_pla(hpl_clean: pd.DataFrame, hpl_prod: pd.DataFrame, rtpl: pd.DataFrame, pla: pd.DataFrame, window: int, path: Path) -> None:
+def plot_pla(hpl_clean: pd.DataFrame, hpl_prod: pd.DataFrame, rtpl: pd.DataFrame, pla: pd.DataFrame, window: int, path: Path,
+             level: str = "L5_cross") -> None:
     desks = list(rtpl.columns)
     fig, axes = plt.subplots(1, len(desks), figsize=(9.5, 3.9))
     for ax, desk in zip(np.atleast_1d(axes), desks, strict=False):
@@ -182,8 +183,8 @@ def plot_pla(hpl_clean: pd.DataFrame, hpl_prod: pd.DataFrame, rtpl: pd.DataFrame
         ax.yaxis.set_major_formatter(lambda x, _: _eur(x))
         ax.set_xlabel("RTPL (risk explain), EUR")
         ax.set_ylabel("HPL (full revaluation), EUR")
-        row_c = pla[(pla.desk == desk) & (pla.hpl_source == "clean") & (pla.level == "L5_cross")].iloc[0]
-        row_p = pla[(pla.desk == desk) & (pla.hpl_source == "production") & (pla.level == "L5_cross")].iloc[0]
+        row_c = pla[(pla.desk == desk) & (pla.hpl_source == "clean") & (pla.level == level)].iloc[0]
+        row_p = pla[(pla.desk == desk) & (pla.hpl_source == "production") & (pla.level == level)].iloc[0]
         ax.text(
             0.03, 0.97,
             f"clean feed:      rs={row_c.spearman:.3f}  KS={row_c.ks:.3f}  {row_c.zone}\n"

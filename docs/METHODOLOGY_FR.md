@@ -151,7 +151,38 @@ Un jour de krach, l'inexpliqué légitime explose parce qu'il croît comme le cu
 | Vanna et volga « parallèles » | mesurés avec le mouvement de la vol ATM 1 an |
 | Termes croisés temps × spot (charm) | non inclus |
 
-Ces sources sont laissées **volontairement** : un explain réel n'est jamais parfait, et c'est ce résidu que le détecteur doit apprendre.
+Ces sources sont laissées **volontairement** dans l'explain officiel (niveau L5) : un explain réel n'est jamais parfait, et c'est ce résidu que le détecteur doit apprendre.
+
+### 3.4 Le niveau L6 : lire la vol au point de chaque option
+
+**Le problème.** Le niveau L5 applique à toutes les options le mouvement de la vol ATM 1 an. Une option à 3 mois et une option à 3 ans n'ont pourtant pas vu bouger leur vol de la même façon.
+
+**La démonstration.** La valeur d'une option ne dépend que d'**une** vol, celle lue à sa maturité et à son strike : $V=f(S,\sigma)$ avec $\sigma=\sigma_d(T,K/S)$. Entre $d-1$ et $d$, on ajoute et on retranche $\sigma_{d-1}(T_d,K/S_d)$ :
+
+$$
+\sigma_d(T_d,\tfrac K{S_d})-\sigma_{d-1}(T_{d-1},\tfrac K{S_{d-1}})
+=\underbrace{\sigma_{d-1}(T_d,\tfrac K{S_d})-\sigma_{d-1}(T_{d-1},\tfrac K{S_{d-1}})}_{\text{on se déplace sur la surface d'hier}}
++\underbrace{\sigma_d(T_d,\tfrac K{S_d})-\sigma_{d-1}(T_d,\tfrac K{S_d})}_{\delta\sigma_i\ :\ \text{la surface bouge}}
+$$
+
+Le premier terme est déjà dans le delta, le gamma et le theta, car ils sont calculés en relisant la surface après le choc. Il ne reste que $\delta\sigma_i$, et le développement d'ordre 2 donne :
+
+$$
+\mathcal V_i\,\delta\sigma_i+\text{Vanna}_i\,\delta S\,\delta\sigma_i+\tfrac12\text{Volga}_i\,\delta\sigma_i^2
+$$
+
+Il est exact à l'ordre 2 **quelle que soit la déformation** : niveau, pente, skew ou courbure. Et il ne demande aucune revalorisation de plus.
+
+**Exemple chiffré** (vanna de la section 2.3 : 49,5 € par point d'indice et par point de vol, $\delta S=-98$). La vol ATM 1 an prend 1,5 point, mais la vol de l'option à 3 mois en prend 3,0 :
+
+| | Calcul | Résultat |
+|---|---|---|
+| L5 | $49{,}5\times(-98)\times1{,}5$ | −7 277 € |
+| L6 | $49{,}5\times(-98)\times3{,}0$ | −14 553 € |
+
+L5 laisse donc 7 277 € inexpliqués sur cette seule option.
+
+**Résultat.** Sur données simulées, l'inexpliqué du desk actions passe de 8,7 % à 5,3 % de la volatilité du PnL. Sur les trois fenêtres de marché réelles (moyenne de 4 books), il passe de 9,5 / 5,2 / 1,8 % à **4,5 / 2,8 / 0,9 %**. Le skew est constant dans ces runs : le gain vient de la structure par terme.
 
 ---
 
@@ -448,7 +479,7 @@ Les 8 sous-indices VSTOXX donnent la vol des échéances 1, 2, 3, 6, 9, 12, 18 e
 - **Le classement tient :** 97 % des incidents matériels détectés le jour même contre 77 % pour la règle, et aucune fausse alerte sur les 28 vrais jours de stress.
 - **La règle de seuil souffre après un krach :** son seuil est appris sur un historique qui contient mars 2020, il devient trop haut. Elle ne détecte plus que 46 % des incidents dans la fenêtre Covid.
 - **La vega parallèle est pire que rien quand la structure par terme s'inverse** (Covid, 2022) : 116 % et 130 % d'inexpliqué. La vega par maturité règle le problème.
-- **Un résultat négatif :** vanna et volga, approximés avec le mouvement de la vol 1 an, aggravent l'inexpliqué sur 2021-2023 (2,8 % → 5,5 %). Sur données réelles, un proxy à une seule maturité n'est pas robuste.
+- **Un résultat négatif :** vanna et volga, approximés avec le mouvement de la vol 1 an, aggravent l'inexpliqué sur 2021-2023 (2,8 % → 5,5 %). Sur données réelles, un proxy à une seule maturité n'est pas robuste. **Corrigé depuis par le niveau L6** (section 3.4).
 - **Les données du fournisseur contiennent des cotations aberrantes.** Le backtest de la VaR (section 11) a révélé des pics d'un jour sur les sous-indices VSTOXX longs alors que les autres maturités ne bougent pas. Exemple : le VSTOXX 24 mois passe de 21,81 à 26,97 puis à 20,64 le 16 janvier 2025. Ce pic fabrique un PnL de +23 M€ puis −26 M€ et reste un an dans l'historique de la VaR. Règle de nettoyage : un mouvement supérieur à 8 fois le mouvement médian des 60 jours précédents, annulé à plus de 70 % le lendemain, alors que les autres maturités bougent de moins de 1 point en médiane, est remplacé par la moyenne des deux cotations voisines. 13 corrections depuis octobre 2019 ; les vrais jours de stress, où toute la courbe bouge, sont conservés. Tous les chiffres sur données réelles utilisent les cotations nettoyées.
 
 **En entretien :** « J'ai validé la méthode sur simulation, là où je connais la vérité, puis sur trois fenêtres de marché réelles. Le gain tient, et les données réelles ont révélé deux faiblesses du modèle que la simulation masquait. »
@@ -544,7 +575,7 @@ Si le modèle est juste, les pertes au-delà de la VaR arrivent $T\alpha$ fois e
 La différence entre le PnL de réévaluation complète et le PnL prédit par les sensibilités. Il vient de deux sources : les termes que le développement de Taylor néglige, ce qui est normal, et les erreurs de données ou de positions, ce qui est un problème.
 
 **« Pourquoi votre desk actions n'est-il pas expliqué par le delta ? »**
-Il est couvert en delta par des forwards : son PnL vient de la vega et du gamma. Le delta seul laisse 94 % de la volatilité du PnL inexpliquée, la vega par maturité la ramène à 12 %, et vanna et volga à 8,7 %.
+Il est couvert en delta par des forwards : son PnL vient de la vega et du gamma. Le delta seul laisse 94 % de la volatilité du PnL inexpliquée, la vega par maturité la ramène à 12 %, vanna et volga à 8,7 %, et la vol lue au point de chaque option (L6) à 5,3 %.
 
 **« Pourquoi un seuil fixe ne suffit-il pas ? »**
 Parce que l'inexpliqué légitime croît comme le cube du mouvement de marché. Un seuil fixe sonne les jours de krach et rate les petites erreurs les jours calmes. Il faut un seuil qui dépende du marché du jour.

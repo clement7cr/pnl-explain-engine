@@ -88,7 +88,15 @@ What real data adds:
 1. **The ranking found on simulated data holds.** The market-conditioned detector catches 97% of material breaks on the day against 77% for the threshold rule, and it never raised an alarm on any of the 28 real stress days.
 2. **Why the rule loses on real data: calibration after a crash.** Its alarm threshold is learned on past unexplained PnL. In the Covid window, that history contains March 2020, so the threshold ends up so high that the rule catches only 46% of material breaks on the day (88% for ours, book seed 100). The rule still *ranks* days well (high average precision); it is its threshold that is wrong for the regime. Conditioning on the day's market moves removes the problem.
 3. **Real vol surfaces punish a parallel vega.** On the equity desk, a parallel vega leaves *more* unexplained PnL than no vega at all in the Covid and 2022 windows (116% and 130% of the PnL volatility), because the volatility term structure inverts and moves non-parallel. Bucketed vega brings it down to 8.7%, 2.8% and 1.7% in the three windows.
-4. **An honest negative result.** Vanna and volga, approximated with the 1Y ATM vol move, help in two windows (8.7% → 6.0%, 1.7% → 1.2%) but hurt in 2021-2023 (2.8% → 5.5%). On real data the single-maturity proxy is not robust; bucketed cross-Greeks are on the roadmap.
+4. **A negative result, then its fix.** Vanna and volga were first approximated with one vol move for every option, the 1Y ATM one. On real data this proxy *hurts* in two windows out of three. Using the vol move at **each option's own expiry and strike** (level L6) repairs it, with no extra revaluation. Unexplained volatility of the equity desk, % of the PnL volatility, average of 4 books:
+
+   | Explain level | Oct 2019 – Sep 2021 | Sep 2021 – Aug 2023 | Aug 2023 – Aug 2025 |
+   |---|---:|---:|---:|
+   | L4: bucketed vega | 7.7% | 3.5% | 2.5% |
+   | L5: + vanna / volga, 1Y ATM move | 9.5% | 5.2% | 1.8% |
+   | **L6: vega, vanna, volga at each option's own point** | **4.5%** | **2.8%** | **0.9%** |
+
+   L6 beats L5 in 11 runs out of 12 and L4 in 10 out of 12. The skew is constant in these runs, so the gain comes from the term structure. The detection results above still use L5 as the official explain.
 5. **The vendor data has bad prints.** The VaR backtest below exposed one-day spikes in the long VSTOXX sub-indices while every other tenor is flat (the 24-month one goes 21.81 → 26.97 → 20.64 on 16 January 2025). A filter replaces such isolated spikes by the average of the neighbouring quotes (13 corrections since October 2019, listed by `clean_spikes`); every real-data number in this README uses the cleaned quotes.
 
 ![real unexplained](docs/figures/real_unexplained_timeline.png)
@@ -109,11 +117,11 @@ $$
 \text{unexplained} = \text{full-revaluation PnL} - \text{explained}
 $$
 
-Five explain levels are computed from the same sensitivities to show what each risk factor buys:
+Six explain levels are computed from the same sensitivities to show what each risk factor buys:
 
 ![explain levels](docs/figures/explain_levels.png)
 
-* The equity desk is delta-hedged, so delta alone explains almost nothing. **Bucketed vega** is the big step (unexplained volatility 60% → 12% of the PnL volatility), then **vanna / volga** (12% → 8.7%).
+* The equity desk is delta-hedged, so delta alone explains almost nothing. **Bucketed vega** is the big step (unexplained volatility 60% → 12% of the PnL volatility), then **vanna / volga** (12% → 8.7%), then **reading the vol move at each option's own expiry and strike** (8.7% → 5.3%).
 * The rates desk is DV01-neutral: its PnL comes from curve *shape*, so a parallel DV01 explains nothing, while **key-rate DV01s** bring the unexplained volatility down to 1.6% of the PnL volatility.
 
 On a genuine crash day the explain still holds. Here the equity index fell sharply and implied vols jumped:
@@ -233,7 +241,7 @@ git clone https://github.com/clement7cr/pnl-explain-engine && cd pnl-explain-eng
 python -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 
-pytest -q                                                           # 46 tests, ~2 min
+pytest -q                                                           # 48 tests, ~2 min
 pnl-explain run --seed 42 --out outputs/run --figures docs/figures  # one simulated history, ~30 s
 pnl-explain benchmark --seeds 100-109 --figures docs/figures        # held-out benchmark, ~5 min
 pnl-explain drilldown --seed 42 --day 310                           # trade-level investigation
@@ -266,7 +274,7 @@ src/pnl_explain/
 ├── simulation/               simulated market (GARCH, vol dynamics, Nelson-Siegel) or real LSEG data loader
 ├── instruments/              Black-Scholes options, index forwards, bonds, swaps
 ├── portfolio/                trades, book generation with delta and DV01 hedges
-├── risk/                     bump-and-reprice Greeks, PnL explain (5 levels), full-reval HPL,
+├── risk/                     bump-and-reprice Greeks, PnL explain (6 levels), full-reval HPL,
 │                             VaR / ES (HS, Taylor HS, filtered HS) and their backtests
 ├── incidents/                labelled front-office feed corruption
 ├── detection/                features, 6 detectors, walk-forward scoring, metrics
@@ -289,7 +297,7 @@ Honest list of what is simplified, and why it does not bias the comparison:
 * **Static book.** No new trades or expiries over the horizon; trade lifecycle events are a known source of explain breaks not covered here.
 * **Single-curve swaps**, floating leg valued at par. The same pricer is used for full revaluation and for the Greeks, so the simplification creates no artificial unexplained PnL.
 * **Business-day time** (1/252 per day), sticky-moneyness vol surface, linear interpolation in expiry and log-moneyness.
-* **Vanna / volga use the 1Y ATM move** as the vol-move proxy; the remaining skew and term-structure effects are left in the unexplained on purpose. Real explains are never perfect, and this is the residual the detector has to learn.
+* **The official explain (L5) uses the 1Y ATM move** for vanna and volga, as a simple risk system would; L6 is reported next to it. The remaining skew and term-structure effects are left in the unexplained on purpose. Real explains are never perfect, and this is the residual the detector has to learn.
 * **One-day incidents.** Multi-day errors (e.g. a stale price for a week) would need a sequential detector (CUSUM-type).
 * **Thresholds** target a 1% false-alarm rate; the materiality level (EUR 100k) is a parameter.
 
@@ -297,7 +305,8 @@ Honest list of what is simplified, and why it does not bias the comparison:
 
 - [x] LSEG / Refinitiv data loader (index history, €STR OIS curve, VSTOXX term structure), with the simulated mode kept for reproducibility
 - [x] VaR / ES (HS, filtered HS) and their backtests; FRTB IMA capital; bad-print filter for vendor data
-- [ ] Real skew: historical implied-vol surfaces by strike, and bucketed vanna / volga
+- [x] Vega, vanna and volga at each option's own expiry and strike (L6)
+- [ ] Real skew: the loader for implied-vol surfaces by strike is in place (`--surfaces`), results on real surfaces to come
 - [ ] Trade lifecycle: new trades, expiries, fixings
 - [ ] Multi-curve (€STR discounting, Euribor projection)
 

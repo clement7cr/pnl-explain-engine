@@ -6,6 +6,7 @@ from .explain import (
     MarketMoves,
     explain_pnl,
     market_moves,
+    strike_vol_moves,
 )
 from .pnl import hypothetical_pnl
 from .sensitivities import RiskCube, cash_matrix, compute_risk, price_matrix
@@ -23,4 +24,5 @@ __all__ = [
     "hypothetical_pnl",
     "market_moves",
     "price_matrix",
+    "strike_vol_moves",
 ]
